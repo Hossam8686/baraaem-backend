@@ -1,0 +1,8 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+requests==2.32.3
+pillow==10.4.0
+arabic-reshaper==3.0.0
+python-bidi==0.4.2
+cloudinary==1.41.0
+python-multipart==0.0.9

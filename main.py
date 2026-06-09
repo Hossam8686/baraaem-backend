@@ -1,0 +1,144 @@
+"""
+Baraaem Render API (FastAPI)
+========================================
+يستقبل JSON المباراة من تطبيق فلاتر، يبني الفيديو النهائي بـ FFmpeg،
+يرفعه إلى Cloudinary، ويرجّع رابط الفيديو الجاهز.
+
+التشغيل:
+    pip install -r requirements.txt
+    uvicorn main:app --host 0.0.0.0 --port 8000
+
+متغيرات البيئة المطلوبة:
+    CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+"""
+
+import os
+import uuid
+import traceback
+import threading
+
+from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Optional
+
+import cloudinary
+import cloudinary.uploader
+
+import renderer
+
+# ── إعداد Cloudinary ──────────────────────────────────────────────────────────
+cloudinary.config(
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", "dgzicjhsa"),
+    api_key=os.environ.get("CLOUDINARY_API_KEY", "257123917474363"),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET", ""),  # لازم يتحدّد في البيئة
+    secure=True,
+)
+
+app = FastAPI(title="Baraaem Render API", version="1.0")
+app.add_middleware(
+    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+)
+
+# ── مخزن الوظائف (للإنتاج استخدم Redis/DB) ────────────────────────────────────
+JOBS = {}
+_lock = threading.Lock()
+
+
+# ── نماذج الطلب ───────────────────────────────────────────────────────────────
+class TeamModel(BaseModel):
+    name: str = ""
+    color: str = ""
+    logo_url: Optional[str] = None
+
+
+class MatchModel(BaseModel):
+    team_a: TeamModel = TeamModel()
+    team_b: TeamModel = TeamModel()
+
+
+class IntroModel(BaseModel):
+    style: int = 0
+    text: str = "براعم للتحليل الرياضي"
+
+
+class GoalModel(BaseModel):
+    timestamp: float                    # ثانية الجول في الفيديو الخام
+    team: str = "a"                     # 'a' أو 'b'
+    scorer_name: Optional[str] = None
+    scorer_number: Optional[str] = None
+    scorer_photo_url: Optional[str] = None
+
+
+class RenderRequest(BaseModel):
+    video_url: str                      # رابط الفيديو الخام على Cloudinary
+    match: MatchModel = MatchModel()
+    intro: IntroModel = IntroModel()
+    music_url: Optional[str] = None
+    replays_enabled: bool = True
+    goals: List[GoalModel] = []
+
+
+# ── معالجة الوظيفة ────────────────────────────────────────────────────────────
+def _set(job_id, **kw):
+    with _lock:
+        JOBS.setdefault(job_id, {}).update(kw)
+
+
+def _process(job_id: str, payload: dict):
+    _set(job_id, status="processing", progress="بدء المعالجة...", url=None, error=None)
+    try:
+        def prog(msg):
+            _set(job_id, progress=msg)
+
+        final_path = renderer.render_job(payload, progress=prog)
+
+        prog("رفع الفيديو النهائي...")
+        res = cloudinary.uploader.upload_large(
+            final_path,
+            resource_type="video",
+            folder="baraaem_final",
+            public_id=f"match_{job_id}",
+            overwrite=True,
+        )
+        try:
+            os.remove(final_path)
+        except Exception:
+            pass
+
+        _set(job_id, status="done", progress="اكتمل ✅",
+             url=res.get("secure_url"), duration=res.get("duration"))
+    except Exception as e:
+        traceback.print_exc()
+        _set(job_id, status="error", error=str(e))
+
+
+# ── المسارات ─────────────────────────────────────────────────────────────────
+@app.get("/")
+def health():
+    return {"ok": True, "service": "Baraaem Render API"}
+
+
+@app.post("/render")
+def render(req: RenderRequest, bg: BackgroundTasks):
+    """يبدأ وظيفة إخراج ويرجّع job_id فوراً (المعالجة في الخلفية)."""
+    job_id = uuid.uuid4().hex[:12]
+    _set(job_id, status="queued", progress="في الانتظار...")
+    bg.add_task(_process, job_id, req.model_dump())
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/jobs/{job_id}")
+def job_status(job_id: str):
+    """حالة الوظيفة + الرابط عند الاكتمال."""
+    with _lock:
+        job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return {"job_id": job_id, **job}
+
+
+# تشغيل مباشر اختياري
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
