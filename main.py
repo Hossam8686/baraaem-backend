@@ -81,6 +81,22 @@ class EventModel(BaseModel):
     note: Optional[str] = None
 
 
+class LineupPlayerModel(BaseModel):
+    """لاعب في دخلة التشكيلة (كارت أسلوب FIFA)."""
+    name: str = ""
+    number: int = 0
+    position: str = ""                  # GK / CB / ST ...
+    photo_url: Optional[str] = None
+    rating: Optional[int] = None        # التقييم (من التحليل لاحقاً) — لو غايب يظهر الرقم
+    x: float = 0.5                      # مكانه على الملعب (نسبة 0..1)
+    y: float = 0.5
+
+
+class LineupModel(BaseModel):
+    team: str = "a"                     # 'a' أو 'b'
+    players: List[LineupPlayerModel] = []
+
+
 class RenderRequest(BaseModel):
     video_url: str                      # رابط الفيديو الخام على Cloudinary
     match: MatchModel = MatchModel()
@@ -89,6 +105,7 @@ class RenderRequest(BaseModel):
     replays_enabled: bool = True
     goals: List[GoalModel] = []
     events: List[EventModel] = []       # أحداث الماتش (تبديل/كروت/تصدي...)
+    lineups: List[LineupModel] = []     # دخلة التشكيلة بكروت اللاعبين (اختياري)
     quality: str = "normal"             # normal(720p) / high(1080p) / max(1440p)
     effects: List[str] = []             # cinematic / vivid / warm / cold / vignette / sharpen / grain
 

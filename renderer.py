@@ -402,6 +402,142 @@ def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0
     return img
 
 
+# ── كروت اللاعبين أسلوب FIFA (تصميم خاص ببراعم) ────────────────────────────────
+
+# مقاس الكارت الأساسي (يُرسم كبيراً ثم يصغّر للجودة)
+_CARD_W, _CARD_H = 260, 380
+
+
+def _card_shape():
+    """شكل الكارت: مستطيل بحواف مشطوفة وقاعدة مدبّبة (روح FUT بتصميم خاص)."""
+    w, h = _CARD_W, _CARD_H
+    return [(26, 0), (w - 26, 0), (w, 34), (w, h - 70), (w // 2, h), (0, h - 70), (0, 34)]
+
+
+def _player_silhouette(size, tint=(70, 80, 100)):
+    """صورة بديلة (ظل لاعب) لو مفيش صورة حقيقية."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # رأس + أكتاف
+    d.ellipse((size * 0.32, size * 0.10, size * 0.68, size * 0.46), fill=tint + (255,))
+    d.ellipse((size * 0.12, size * 0.50, size * 0.88, size * 1.15), fill=tint + (255,))
+    return img
+
+
+def render_fut_card(name, number, position, photo_path, team_color,
+                    rating=None, logo_path=None):
+    """كارت لاعب ذهبي أسلوب FIFA — تقييم + مركز + صورة + اسم."""
+    w, h = _CARD_W, _CARD_H
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    # جسم الكارت بتدرّج ذهبي
+    body = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(body)
+    bd.polygon(_card_shape(), fill=(255, 255, 255, 255))
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    top, bot = (238, 210, 130), (170, 130, 50)
+    for i in range(h):
+        t = i / h
+        gd.line((0, i, w, i), fill=tuple(int(top[c] + (bot[c] - top[c]) * t) for c in range(3)) + (255,))
+    img.paste(grad, (0, 0), body)
+
+    d = ImageDraw.Draw(img)
+    # حدود خارجية + لمسة بلون الفريق
+    d.polygon(_card_shape(), outline=(120, 90, 30, 255), width=4)
+    d.line((26, 6, w - 26, 6), fill=team_color + (255,), width=4)
+
+    dark = (62, 44, 12)
+
+    # التقييم (أو الرقم) + المركز — العمود الأيسر زي FIFA
+    big = str(rating) if rating else str(number or "")
+    d.text((24, 16), big, font=font(56), fill=dark)
+    d.text((28, 80), (position or "")[:3].upper(), font=font(26), fill=dark)
+    d.line((26, 114, 78, 114), fill=dark + (160,), width=2)
+    # شعار الفريق الصغير تحت المركز
+    if logo_path or team_color:
+        lg = _circle_photo(logo_path, 44, border=dark, bw=2, fallback_color=team_color)
+        img.paste(lg, (28, 124), lg)
+
+    # صورة اللاعب
+    psize = 150
+    if photo_path and os.path.exists(photo_path):
+        ph = _circle_photo(photo_path, psize, border=(255, 255, 255), bw=4,
+                           fallback_color=(60, 70, 90))
+    else:
+        ph = _player_silhouette(psize, tint=(96, 78, 40))
+    img.paste(ph, (w - psize - 24, 56), ph)
+
+    d = ImageDraw.Draw(img)
+    # فاصل ذهبي غامق + الاسم
+    d.line((30, 238, w - 30, 238), fill=dark + (200,), width=3)
+    nm = (name or "لاعب").strip()
+    if len(nm) > 14:
+        nm = nm[:13] + "…"
+    _text_centered(d, w / 2, 250, ar(nm), font(30), dark, shadow=False)
+    # الرقم أسفل الاسم (لو التقييم معروض فوق)
+    if rating and number:
+        _text_centered(d, w / 2, 294, f"#{number}", font(24), dark + (180,), shadow=False)
+    return img
+
+
+def render_lineup_bg(team_name, color, logo_path, side_label="التشكيلة"):
+    """خلفية مشهد التشكيلة: استاد داكن + خطوط ملعب متوهّجة + اسم الفريق."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    for i in range(H):
+        t = i / H
+        d.line((0, i, W, i), fill=(int(8 + 8 * (1 - t)), int(22 + 18 * (1 - t)), int(30 + 26 * (1 - t))))
+
+    # خطوط ملعب متوهجة (طبقة ضبابية + خط حاد)
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    line_c = (0, 230, 160, 90)
+    px0, px1, py0, py1 = int(W * 0.16), int(W * 0.84), int(H * 0.16), int(H * 0.97)
+    gd.rectangle((px0, py0, px1, py1), outline=line_c, width=5)
+    gd.line((px0, (py0 + py1) // 2, px1, (py0 + py1) // 2), fill=line_c, width=5)
+    cx, cy = W // 2, (py0 + py1) // 2
+    gd.ellipse((cx - 70, cy - 70, cx + 70, cy + 70), outline=line_c, width=5)
+    glow = glow.filter(ImageFilter.GaussianBlur(5))
+    img = Image.alpha_composite(img, glow)
+    d = ImageDraw.Draw(img)
+    sharp_c = (0, 255, 180, 70)
+    d.rectangle((px0, py0, px1, py1), outline=sharp_c, width=2)
+    d.line((px0, (py0 + py1) // 2, px1, (py0 + py1) // 2), fill=sharp_c, width=2)
+    d.ellipse((cx - 70, cy - 70, cx + 70, cy + 70), outline=sharp_c, width=2)
+
+    # العنوان + الشعار
+    accent = (255, 215, 0)
+    lg = _circle_photo(logo_path, 64, border=color, bw=3, fallback_color=color)
+    img.paste(lg, (36, 24), lg)
+    d = ImageDraw.Draw(img)
+    d.text((116, 30), ar(f"{side_label}  {team_name}"), font=font(38), fill=accent)
+    _text_centered(d, W / 2, H - 30, "BARAAEM", font(16, bold=False), (255, 255, 255, 80), shadow=False)
+    return img
+
+
+def clip_lineup(bg_png, cards, out, dur=None):
+    """مشهد التشكيلة: الكروت تظهر واحداً تلو الآخر بظهور تدريجي.
+
+    cards: قائمة (مسار PNG، x، y، ثانية الظهور) بإحداثيات مقاس الفيديو.
+    """
+    step_hold = 2.2  # ثبات بعد ظهور آخر كارت
+    if dur is None:
+        dur = (cards[-1][3] if cards else 0) + step_hold + 0.8
+    cmd = [FFMPEG, "-y", "-loop", "1", "-t", f"{dur}", "-i", bg_png]
+    for png, _, _, _ in cards:
+        cmd += ["-loop", "1", "-t", f"{dur}", "-i", png]
+
+    parts = [f"[0:v]scale={VW}:{VH},fps={FPS},format=yuv420p[bg]"]
+    cur = "bg"
+    for i, (_, x, y, ts) in enumerate(cards):
+        parts.append(f"[{i + 1}:v]format=rgba,fade=t=in:st={ts:.2f}:d=0.35:alpha=1,fps={FPS}[c{i}]")
+        parts.append(f"[{cur}][c{i}]overlay=x={x}:y={y}:eof_action=repeat[v{i}]")
+        cur = f"v{i}"
+    parts.append(f"[{cur}]fade=t=in:st=0:d=0.4,fade=t=out:st={dur - 0.5:.2f}:d=0.5,format=yuv420p[v]")
+    run(cmd + ["-filter_complex", ";".join(parts), "-map", "[v]", *_enc(), out])
+
+
 def render_sponsor_card(img_path, title="برعاية"):
     """كارت راعي/إعلان يظهر بعد الدخلة — صورة المستخدم في إطار أنيق."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
@@ -768,6 +904,58 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             sp_clip = os.path.join(work, "c_sponsor.mp4")
             clip_intro(sp_png, sp_clip, dur=3.0)
             clips.append(sp_clip)
+
+        # 1-ج) دخلة التشكيلة بكروت اللاعبين (أسلوب FIFA — تصميم براعم)
+        for li, lu in enumerate(job.get("lineups", []) or []):
+            players = lu.get("players", [])
+            if not players:
+                continue
+            team = lu.get("team", "a")
+            t_name = ta_name if team == "a" else tb_name
+            t_color = ca if team == "a" else cb
+            t_logo = logo_a if team == "a" else logo_b
+            progress(f"تجهيز تشكيلة {t_name}...")
+            bg = save_png(render_lineup_bg(t_name, t_color, t_logo))
+
+            # حجم الكارت حسب عدد اللاعبين
+            ch = int((172 if len(players) <= 7 else 150) * VH / 720.0)
+            cw = int(ch * _CARD_W / _CARD_H)
+            pts = []
+            for pi, p in enumerate(players):
+                photo = download(p.get("photo_url"), os.path.join(work, f"lu{li}_{pi}.png"))
+                card = render_fut_card(p.get("name"), p.get("number"), p.get("position"),
+                                       photo, t_color, rating=p.get("rating"),
+                                       logo_path=t_logo).resize((cw, ch))
+                cpath = os.path.join(work, f"card{li}_{pi}.png")
+                card.save(cpath)
+                x = float(p.get("x", 0.5))
+                y = float(p.get("y", 0.5))
+                if team == "b":          # الفريق ب مخزّن معكوساً في بيانات الويزارد
+                    x, y = 1 - x, 1 - y
+                pts.append((cpath, x, y))
+
+            # تطبيع مواضع اللاعبين على مساحة الملعب المرسومة
+            ys = [p[2] for p in pts]
+            y_min, y_max = min(ys), max(ys)
+
+            def map_y(y):
+                if y_max - y_min < 1e-6:
+                    return 0.58
+                return 0.27 + (y - y_min) / (y_max - y_min) * (0.82 - 0.27)
+
+            # ترتيب الظهور: الحارس أولاً ثم الدفاع فالهجوم
+            order = sorted(range(len(pts)), key=lambda i: -pts[i][2])
+            appear = {idx: 0.6 + k * 0.32 for k, idx in enumerate(order)}
+            cards = []
+            for i, (cp, x, y) in enumerate(pts):
+                px = int((0.16 + x * 0.68) * VW) - cw // 2
+                py = int(map_y(y) * VH) - ch // 2
+                px = max(0, min(VW - cw, px))
+                py = max(0, min(VH - ch, py))
+                cards.append((cp, px, py, appear[i]))
+            lc = os.path.join(work, f"c_lineup{li}.mp4")
+            clip_lineup(bg, cards, lc)
+            clips.append(lc)
 
         # 2) الماتش + الإعادات في وقتها
         sa = sb = 0
