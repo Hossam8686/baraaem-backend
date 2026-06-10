@@ -228,6 +228,89 @@ def render_goal_card(scorer_name, scorer_number, photo_path, team_color, team_na
     return img
 
 
+# أنواع الأحداث: (التسمية العربية، لون الشريط RGB)
+_EVENT_STYLES = {
+    "substitution": ("تبديل",      (33, 150, 243)),
+    "injury":       ("إصابة",      (229, 57, 53)),
+    "foul":         ("فاول",       (255, 152, 0)),
+    "yellowCard":   ("كارت أصفر",  (253, 216, 53)),
+    "redCard":      ("كارت أحمر",  (229, 57, 53)),
+    "save":         ("تصدّي",      (38, 198, 218)),
+    "chance":       ("فرصة",       (102, 187, 106)),
+    "skill":        ("مهارة",      (171, 71, 188)),
+    "highlight":    ("لقطة مميزة", (255, 215, 0)),
+}
+
+
+def render_event_banner(ev_type, team_name=None, player_name=None, note=None):
+    """شريط حدث سفلي (Lower-Third) بأسلوب البث التلفزيوني — يظهر وقت الحدث."""
+    label, color = _EVENT_STYLES.get(ev_type, _EVENT_STYLES["highlight"])
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    # سطر التفاصيل (اللاعب / الفريق / الملاحظة)
+    detail_parts = [p for p in (player_name, team_name, note) if p]
+    detail = " • ".join(detail_parts)
+
+    bh = 86 if detail else 60
+    y = H - bh - 36
+    x, bw_total = 36, 470
+
+    # شريط جانبي ملوّن + جسم شبه شفاف
+    d.rounded_rectangle((x, y, x + bw_total, y + bh), radius=10, fill=(8, 14, 26, 215))
+    d.rounded_rectangle((x, y, x + 10, y + bh), radius=5, fill=color + (255,))
+    # خط ذهبي رفيع تحت الشريط (لمسة بث)
+    d.rectangle((x + 14, y + bh - 4, x + bw_total - 6, y + bh - 2), fill=(255, 215, 0, 200))
+
+    # نوع الحدث
+    d.text((x + 26, y + 10), ar(label), font=font(30), fill=color)
+    # التفاصيل
+    if detail:
+        d.text((x + 26, y + 48), ar(detail), font=font(22, bold=False), fill=(255, 255, 255, 235))
+    return img
+
+
+def render_outro(team_a, color_a, logo_a, team_b, color_b, logo_b, score_a, score_b):
+    """كارت ختامي: النتيجة النهائية بشكل احترافي (شعارات + نتيجة كبيرة)."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    # خلفية متدرّجة داكنة (نفس روح دخلة الشمبيونز)
+    for i in range(H):
+        t = i / H
+        r = int(6 + 10 * (1 - t)); g = int(14 + 22 * (1 - t)); b = int(34 + 40 * (1 - t))
+        d.line((0, i, W, i), fill=(r, g, b))
+
+    accent = (255, 215, 0)
+    _text_centered(d, W / 2, 70, ar("النتيجة النهائية"), font(40), accent)
+    d.rectangle((W / 2 - 130, 130, W / 2 + 130, 133), fill=accent + (180,))
+
+    # الشعارات + النتيجة الكبيرة في المنتصف
+    logo_size = 150
+    gap = 230
+    cy = int(H * 0.30)
+    la = _circle_photo(logo_a, logo_size, border=color_a, bw=5, fallback_color=color_a)
+    lb = _circle_photo(logo_b, logo_size, border=color_b, bw=5, fallback_color=color_b)
+    img.paste(la, (int(W / 2 - gap - logo_size), cy), la)
+    img.paste(lb, (int(W / 2 + gap), cy), lb)
+    d = ImageDraw.Draw(img)
+
+    _text_centered(d, W / 2, cy + 18, f"{score_a} - {score_b}", font(110), (255, 255, 255))
+
+    # أسماء الفرق تحت الشعارات
+    _text_centered(d, int(W / 2 - gap - logo_size / 2), cy + logo_size + 16, ar(team_a), font(30), color_a)
+    _text_centered(d, int(W / 2 + gap + logo_size / 2), cy + logo_size + 16, ar(team_b), font(30), color_b)
+
+    # الفائز (أو تعادل)
+    if score_a != score_b:
+        winner = team_a if score_a > score_b else team_b
+        _text_centered(d, W / 2, int(H * 0.78), ar(f"الفائز: {winner}"), font(32), accent)
+    else:
+        _text_centered(d, W / 2, int(H * 0.78), ar("تعادل مثير!"), font(32), accent)
+
+    _text_centered(d, W / 2, H - 50, "BARAAEM", font(20, bold=False), (255, 255, 255, 110), shadow=False)
+    return img
+
+
 def render_replay_badge():
     """شارة (إعادة / REPLAY) أعلى اليمين + شريط سفلي."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -260,8 +343,11 @@ def _intro_bg_image(img, bg_image_path):
 
 
 def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0,
-                 half="الشوط الأول", bg_image_path=None):
-    """دخلة كاملة الإطار (صورة مخصّصة أو Champions / Cinematic / Classic)."""
+                 half="الشوط الأول", bg_image_path=None, draw_logos=True):
+    """دخلة كاملة الإطار (صورة مخصّصة أو Champions / Cinematic / Classic).
+
+    draw_logos=False: تُترك أماكن الشعارات فارغة (تُركّب بأنيميشن في ffmpeg).
+    """
     img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     d = ImageDraw.Draw(img)
     accent = (255, 215, 0)
@@ -297,12 +383,13 @@ def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0
 
     # الشعارات + VS
     logo_size = 130
-    la = _circle_photo(logo_a, logo_size, border=color_a, bw=4, fallback_color=color_a)
-    lb = _circle_photo(logo_b, logo_size, border=color_b, bw=4, fallback_color=color_b)
     gap = 170
     cy = int(H * 0.34)
-    img.paste(la, (int(W / 2 - gap - logo_size), cy), la)
-    img.paste(lb, (int(W / 2 + gap), cy), lb)
+    if draw_logos:
+        la = _circle_photo(logo_a, logo_size, border=color_a, bw=4, fallback_color=color_a)
+        lb = _circle_photo(logo_b, logo_size, border=color_b, bw=4, fallback_color=color_b)
+        img.paste(la, (int(W / 2 - gap - logo_size), cy), la)
+        img.paste(lb, (int(W / 2 + gap), cy), lb)
     # VS
     d.rounded_rectangle((W / 2 - 55, cy + 30, W / 2 + 55, cy + 100), radius=6, fill=accent)
     _text_centered(d, W / 2, cy + 42, "VS", font(46), (10, 20, 40), shadow=False)
@@ -312,6 +399,38 @@ def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0
     # الشوط
     _text_centered(d, W / 2, int(H * 0.82), ar(half), font(24), accent)
     _text_centered(d, W / 2, H - 44, "BARAAEM", font(18, bold=False), (255, 255, 255, 90), shadow=False)
+    return img
+
+
+def render_sponsor_card(img_path, title="برعاية"):
+    """كارت راعي/إعلان يظهر بعد الدخلة — صورة المستخدم في إطار أنيق."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    for i in range(H):
+        t = i / H
+        d.line((0, i, W, i), fill=(int(6 + 8 * (1 - t)), int(12 + 16 * (1 - t)), int(28 + 30 * (1 - t))))
+
+    accent = (255, 215, 0)
+    _text_centered(d, W / 2, 48, ar(title), font(38), accent)
+    d.rectangle((W / 2 - 90, 104, W / 2 + 90, 107), fill=accent + (180,))
+
+    # الصورة في المنتصف داخل إطار أبيض بحواف دائرية
+    try:
+        ph = Image.open(img_path).convert("RGBA")
+        max_w, max_h = int(W * 0.62), int(H * 0.62)
+        scale = min(max_w / ph.width, max_h / ph.height)
+        ph = ph.resize((max(1, int(ph.width * scale)), max(1, int(ph.height * scale))))
+        px = (W - ph.width) // 2
+        py = int(H * 0.52) - ph.height // 2
+        # ظل خفيف + إطار
+        d.rounded_rectangle((px - 10, py - 10, px + ph.width + 10, py + ph.height + 10),
+                            radius=14, fill=(0, 0, 0, 120), outline=(255, 255, 255, 230), width=3)
+        img.paste(ph, (px, py), ph)
+        d = ImageDraw.Draw(img)
+    except Exception as e:
+        print("sponsor image failed:", e)
+
+    _text_centered(d, W / 2, H - 48, "BARAAEM", font(18, bold=False), (255, 255, 255, 100), shadow=False)
     return img
 
 
@@ -369,23 +488,98 @@ def clip_intro(png, out, dur=4.5):
          *_enc(), out])
 
 
-def clip_match(src, start, end, scoreboard_png, out):
-    """مقطع ماتش بالنتيجة في الركن."""
-    run([FFMPEG, "-y", "-ss", f"{start}", "-to", f"{end}", "-i", src, "-i", scoreboard_png,
-         "-filter_complex",
-         f"[0:v]{_norm()}[bg];[1:v]scale={VW}:{VH}[o1];[bg][o1]overlay=0:0[v]",
-         "-map", "[v]", *_enc(), out])
+def clip_intro_animated(bg_png, logo_a_png, logo_b_png, out, dur=4.5):
+    """دخلة متحركة: زوم سينمائي بطيء على الخلفية + انزلاق الشعارات من الجوانب."""
+    s = VW / float(W)
+    ls = int(130 * s)                       # حجم الشعار
+    xa = int((W / 2 - 170 - 130) * s)       # موضع شعار الفريق أ
+    xb = int((W / 2 + 170) * s)             # موضع شعار الفريق ب
+    ya = int(H * 0.34 * s)
+    frames = int(dur * FPS)
+    slide = 0.9                             # مدة الانزلاق بالثواني (تخفّ تدريجياً)
+    ease = f"(1-pow(1-t/{slide},2))"
+
+    graph = (
+        # زوم بطيء (Ken Burns) على الخلفية كاملة
+        f"[0:v]scale={VW * 2}:{VH * 2},"
+        f"zoompan=z='1+0.08*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"d={frames}:s={VW}x{VH}:fps={FPS}[bg];"
+        f"[1:v]scale={ls}:{ls},format=rgba[la];"
+        f"[2:v]scale={ls}:{ls},format=rgba[lb];"
+        # شعار أ ينزلق من الشمال، شعار ب من اليمين
+        f"[bg][la]overlay=x='if(lt(t,{slide}),{-ls}+({xa}+{ls})*{ease},{xa})':y={ya}:eof_action=repeat[s1];"
+        f"[s1][lb]overlay=x='if(lt(t,{slide}),{VW}-({VW}-{xb})*{ease},{xb})':y={ya}:eof_action=repeat[s2];"
+        f"[s2]fade=t=in:st=0:d=0.5,fade=t=out:st={dur - 0.5}:d=0.5,format=yuv420p[v]"
+    )
+    run([FFMPEG, "-y",
+         "-i", bg_png,
+         "-loop", "1", "-t", f"{dur}", "-i", logo_a_png,
+         "-loop", "1", "-t", f"{dur}", "-i", logo_b_png,
+         "-filter_complex", graph, "-map", "[v]", *_enc(), out])
+
+
+def _ff_path(p: str) -> str:
+    """تهيئة مسار ملف لاستخدامه داخل فلتر ffmpeg (الكولون يتهرّب حتى داخل الاقتباس)."""
+    return p.replace("\\", "/").replace(":", "\\:")
+
+
+def _clock_filter(offset: float, out_path: str) -> str:
+    """ساعة ماتش حية (دقيقة كرة قدم بتعدّ، مثل 12') بجانب بار النتيجة.
+
+    نص الساعة يُكتب في ملف جانبي (textfile) لتجنّب مشاكل تهريب الرموز في ffmpeg.
+    """
+    if not FONT_BOLD:
+        return ""
+    sx = VW / 1280.0
+    sy = VH / 720.0
+    x = int((24 + 260 + 10) * sx)   # بعد بار النتيجة مباشرة
+    y = int(30 * sy)
+    fs = int(28 * sy)
+    txt = out_path + ".clock.txt"
+    # داخل textfile تُكتب الأقواس بكولون عادي (بدون تهريب)
+    with open(txt, "w", encoding="utf-8") as f:
+        f.write(f"%{{eif:trunc((t+{offset:.2f})/60)+1:d}}'")
+    return (f",drawtext=fontfile='{_ff_path(FONT_BOLD)}':textfile='{_ff_path(txt)}':"
+            f"fontsize={fs}:fontcolor=black:x={x}:y={y}:"
+            f"box=1:boxcolor=0xFFD700@0.95:boxborderw=8")
+
+
+def clip_match(src, start, end, scoreboard_png, out, events=None):
+    """مقطع ماتش بالنتيجة في الركن + ساعة حية + أشرطة الأحداث في وقتها."""
+    events = events or []  # [(png, t0, t1)] بالثواني نسبةً لبداية المقطع
+    cmd = [FFMPEG, "-y", "-ss", f"{start}", "-to", f"{end}", "-i", src, "-i", scoreboard_png]
+    for png, _, _ in events:
+        cmd += ["-i", png]
+
+    parts = [f"[0:v]{_norm()}[bg]", f"[1:v]scale={VW}:{VH}[o1]", "[bg][o1]overlay=0:0[v0]"]
+    cur = "v0"
+    for i, (_, t0, t1) in enumerate(events):
+        parts.append(f"[{i + 2}:v]scale={VW}:{VH}[e{i}]")
+        parts.append(f"[{cur}][e{i}]overlay=0:0:enable='between(t,{t0:.2f},{t1:.2f})'[v{i + 1}]")
+        cur = f"v{i + 1}"
+    # الساعة الحية فوق كل شيء
+    graph = ";".join(parts)
+    clock = _clock_filter(start, out)
+    if clock:
+        graph += f";[{cur}]null{clock}[vf]"
+        cur = "vf"
+    run(cmd + ["-filter_complex", graph, "-map", f"[{cur}]", *_enc(), out])
 
 
 def clip_replay(src, t, pre, scoreboard_png, goalcard_png, badge_png, out, slow=2.0):
-    """إعادة سلو موشن: [t-pre, t] مبطّأة + نتيجة + بطاقة الهدف + شارة REPLAY."""
+    """إعادة سلو موشن: [t-pre, t] مبطّأة + نتيجة + بطاقة الهدف (بظهور تدريجي) + شارة REPLAY."""
     start = max(0, t - pre)
+    dur = (t - start) * slow  # مدة المقطع بعد الإبطاء
     run([FFMPEG, "-y", "-ss", f"{start}", "-to", f"{t}", "-i", src,
-         "-i", scoreboard_png, "-i", goalcard_png, "-i", badge_png,
+         "-i", scoreboard_png,
+         "-loop", "1", "-t", f"{dur:.2f}", "-i", goalcard_png,
+         "-i", badge_png,
          "-filter_complex",
          f"[0:v]{_norm()},setpts={slow}*PTS[sm];"
-         f"[1:v]scale={VW}:{VH}[o1];[2:v]scale={VW}:{VH}[o2];[3:v]scale={VW}:{VH}[o3];"
-         f"[sm][o1]overlay=0:0[a];[a][o2]overlay=0:0[b];[b][o3]overlay=0:0[v]",
+         f"[1:v]scale={VW}:{VH}[o1];"
+         f"[2:v]scale={VW}:{VH},format=rgba,fade=t=in:st=0:d=0.6:alpha=1,fps={FPS}[o2];"
+         f"[3:v]scale={VW}:{VH}[o3];"
+         f"[sm][o1]overlay=0:0[a];[a][o2]overlay=0:0:eof_action=repeat[b];[b][o3]overlay=0:0[v]",
          "-map", "[v]", *_enc(), out])
 
 
@@ -505,6 +699,27 @@ def render_job(job: dict, progress=lambda s: None) -> str:
         for i, g in enumerate(goals):
             g["_photo"] = download(g.get("scorer_photo_url"), os.path.join(work, f"sc{i}.png"))
 
+        # أحداث الماتش (تبديل/كروت/تصدي...) — تُحفر كأشرطة سفلية في وقتها
+        events = sorted([e for e in job.get("events", []) if e.get("timestamp") is not None],
+                        key=lambda e: e["timestamp"])
+        for i, e in enumerate(events):
+            team = e.get("team")
+            tname = ta_name if team == "a" else (tb_name if team == "b" else None)
+            p = os.path.join(work, f"ev{i}.png")
+            render_event_banner(e.get("type", "highlight"), team_name=tname,
+                                player_name=e.get("player_name"), note=e.get("note")).save(p)
+            e["_png"] = p
+
+        def seg_events(seg_start, seg_end):
+            """أشرطة الأحداث الواقعة داخل مقطع — بإحداثيات نسبية لبدايته."""
+            out_ev = []
+            for e in events:
+                ts = float(e["timestamp"])
+                if seg_start <= ts < seg_end:
+                    t0 = ts - seg_start
+                    out_ev.append((e["_png"], t0, t0 + 4.5))
+            return out_ev
+
         badge = os.path.join(work, "badge.png")
         render_replay_badge().save(badge)
 
@@ -516,17 +731,43 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             p = os.path.join(work, f"ov{idx}.png"); idx += 1
             im.save(p); return p
 
-        # 1) الدخلة (تدعم صورة خلفية يرفعها المستخدم)
+        # 1) الدخلة المتحركة (زوم + انزلاق الشعارات؛ تدعم صورة خلفية يرفعها المستخدم)
         progress("تجهيز الدخلة...")
         intro_cfg = job.get("intro", {})
         intro_bg = download(intro_cfg.get("image_url"), os.path.join(work, "intro_bg.png"))
         intro_png = save_png(render_intro(
-            ar(ta_name), ca, logo_a, ar(tb_name), cb, logo_b,
+            ta_name, ca, logo_a, tb_name, cb, logo_b,
             intro_cfg.get("text", "براعم"),
             intro_cfg.get("style", 0),
-            bg_image_path=intro_bg))
+            bg_image_path=intro_bg,
+            draw_logos=False))
+        la_png = os.path.join(work, "intro_la.png")
+        lb_png = os.path.join(work, "intro_lb.png")
+        _circle_photo(logo_a, 130, border=ca, bw=4, fallback_color=ca).save(la_png)
+        _circle_photo(logo_b, 130, border=cb, bw=4, fallback_color=cb).save(lb_png)
         intro_clip = os.path.join(work, "c_intro.mp4")
-        clip_intro(intro_png, intro_clip); clips.append(intro_clip)
+        try:
+            clip_intro_animated(intro_png, la_png, lb_png, intro_clip)
+        except Exception as e:
+            # احتياطي: لو الأنيميشن فشل لأي سبب نرجع للدخلة الثابتة
+            print("animated intro failed, falling back:", e)
+            intro_png = save_png(render_intro(
+                ta_name, ca, logo_a, tb_name, cb, logo_b,
+                intro_cfg.get("text", "براعم"),
+                intro_cfg.get("style", 0),
+                bg_image_path=intro_bg))
+            clip_intro(intro_png, intro_clip)
+        clips.append(intro_clip)
+
+        # 1-ب) كارت الراعي/الإعلان (اختياري — يظهر بعد الدخلة)
+        sponsor_img = download(intro_cfg.get("sponsor_image_url"),
+                               os.path.join(work, "sponsor.png"))
+        if sponsor_img:
+            progress("تجهيز كارت الراعي...")
+            sp_png = save_png(render_sponsor_card(sponsor_img))
+            sp_clip = os.path.join(work, "c_sponsor.mp4")
+            clip_intro(sp_png, sp_clip, dur=3.0)
+            clips.append(sp_clip)
 
         # 2) الماتش + الإعادات في وقتها
         sa = sb = 0
@@ -538,7 +779,8 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             if t - cursor > 0.3:
                 sb_png = save_png(render_scoreboard(ta_name, ca, tb_name, cb, sa, sb))
                 seg = os.path.join(work, f"c_seg{cnum}.mp4"); cnum += 1
-                clip_match(src, cursor, t, sb_png, seg); clips.append(seg)
+                clip_match(src, cursor, t, sb_png, seg, events=seg_events(cursor, t))
+                clips.append(seg)
 
             # تحديث النتيجة بعد الجول
             if g.get("team") == "a":
@@ -565,7 +807,8 @@ def render_job(job: dict, progress=lambda s: None) -> str:
         if dur - cursor > 0.3:
             sb_png = save_png(render_scoreboard(ta_name, ca, tb_name, cb, sa, sb))
             seg = os.path.join(work, f"c_seg{cnum}.mp4"); cnum += 1
-            clip_match(src, cursor, dur, sb_png, seg); clips.append(seg)
+            clip_match(src, cursor, dur, sb_png, seg, events=seg_events(cursor, dur))
+            clips.append(seg)
 
         # 3) ملخص الأهداف في النهاية
         if goals:
@@ -590,7 +833,14 @@ def render_job(job: dict, progress=lambda s: None) -> str:
                 clip_summary_goal(src, t, 3.0, 1.5, sb_png, gc, sg)
                 clips.append(sg)
 
-        # 4) الدمج + الموسيقى + الإخراج النهائي
+        # 4) كارت النتيجة النهائية (ختام احترافي)
+        progress("تجهيز كارت النتيجة النهائية...")
+        outro_png = save_png(render_outro(ta_name, ca, logo_a, tb_name, cb, logo_b, sa, sb))
+        outro_clip = os.path.join(work, "c_outro.mp4")
+        clip_intro(outro_png, outro_clip, dur=5.0)
+        clips.append(outro_clip)
+
+        # 5) الدمج + الموسيقى + الإخراج النهائي
         progress("دمج المقاطع...")
         joined = os.path.join(work, "joined.mp4")
         concat_clips(clips, joined)

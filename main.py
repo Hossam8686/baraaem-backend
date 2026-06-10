@@ -60,7 +60,8 @@ class MatchModel(BaseModel):
 class IntroModel(BaseModel):
     style: int = 0
     text: str = "براعم للتحليل الرياضي"
-    image_url: Optional[str] = None     # صورة خلفية للدخلة (اختياري)
+    image_url: Optional[str] = None         # صورة خلفية للدخلة (اختياري)
+    sponsor_image_url: Optional[str] = None  # صورة راعي/إعلان تظهر بعد الدخلة (اختياري)
 
 
 class GoalModel(BaseModel):
@@ -71,6 +72,15 @@ class GoalModel(BaseModel):
     scorer_photo_url: Optional[str] = None
 
 
+class EventModel(BaseModel):
+    """حدث ماتش (غير الأهداف) يُحفر كشريط سفلي في وقته بالفيديو."""
+    timestamp: float                    # ثانية الحدث في الفيديو الخام
+    type: str = "highlight"             # substitution/injury/foul/yellowCard/redCard/save/chance/skill/highlight
+    team: Optional[str] = None          # 'a' أو 'b' أو None
+    player_name: Optional[str] = None
+    note: Optional[str] = None
+
+
 class RenderRequest(BaseModel):
     video_url: str                      # رابط الفيديو الخام على Cloudinary
     match: MatchModel = MatchModel()
@@ -78,6 +88,7 @@ class RenderRequest(BaseModel):
     music_url: Optional[str] = None
     replays_enabled: bool = True
     goals: List[GoalModel] = []
+    events: List[EventModel] = []       # أحداث الماتش (تبديل/كروت/تصدي...)
     quality: str = "normal"             # normal(720p) / high(1080p) / max(1440p)
     effects: List[str] = []             # cinematic / vivid / warm / cold / vignette / sharpen / grain
 
