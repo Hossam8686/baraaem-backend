@@ -62,6 +62,8 @@ class IntroModel(BaseModel):
     text: str = "براعم للتحليل الرياضي"
     image_url: Optional[str] = None         # صورة خلفية للدخلة (اختياري)
     sponsor_image_url: Optional[str] = None  # صورة راعي/إعلان تظهر بعد الدخلة (اختياري)
+    coach_name: Optional[str] = None         # اسم المدير الفني (اختياري)
+    coach_photo_url: Optional[str] = None    # صورة المدير الفني (اختياري)
 
 
 class GoalModel(BaseModel):
@@ -98,7 +100,8 @@ class LineupModel(BaseModel):
 
 
 class RenderRequest(BaseModel):
-    video_url: str                      # رابط الفيديو الخام على Cloudinary
+    video_url: str                      # رابط الفيديو الخام على Cloudinary (الشوط الأول)
+    extra_video_urls: List[str] = []    # فيديوهات الأشواط الإضافية (تُدمج بالترتيب)
     match: MatchModel = MatchModel()
     intro: IntroModel = IntroModel()
     music_url: Optional[str] = None
@@ -114,6 +117,33 @@ class RenderRequest(BaseModel):
 def _set(job_id, **kw):
     with _lock:
         JOBS.setdefault(job_id, {}).update(kw)
+
+
+def _cloudinary_public_id(url: str):
+    """يستخرج الـ public_id من رابط Cloudinary (لحذف الفيديو الخام بعد الانتهاء)."""
+    try:
+        import re
+        path = url.split("/upload/", 1)[1]
+        path = re.sub(r"^v\d+/", "", path)          # يشيل بادئة الإصدار v123/
+        return os.path.splitext(path)[0]
+    except Exception:
+        return None
+
+
+def _cleanup_raw_videos(payload: dict):
+    """يحذف الفيديوهات الخام من Cloudinary بعد نجاح الإخراج — توفير المساحة."""
+    urls = [payload.get("video_url")] + list(payload.get("extra_video_urls") or [])
+    for u in urls:
+        if not u:
+            continue
+        pid = _cloudinary_public_id(u)
+        if not pid:
+            continue
+        try:
+            cloudinary.uploader.destroy(pid, resource_type="video", invalidate=True)
+            print("cleaned raw video:", pid)
+        except Exception as e:
+            print("cleanup failed:", pid, e)
 
 
 def _process(job_id: str, payload: dict):
@@ -136,6 +166,10 @@ def _process(job_id: str, payload: dict):
             os.remove(final_path)
         except Exception:
             pass
+
+        # تنظيف الفيديوهات الخام (الفيديو النهائي محفوظ خلاص)
+        prog("تنظيف الملفات المؤقتة...")
+        _cleanup_raw_videos(payload)
 
         _set(job_id, status="done", progress="اكتمل ✅",
              url=res.get("secure_url"), duration=res.get("duration"))

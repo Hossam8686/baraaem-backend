@@ -343,7 +343,8 @@ def _intro_bg_image(img, bg_image_path):
 
 
 def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0,
-                 half="الشوط الأول", bg_image_path=None, draw_logos=True):
+                 half="الشوط الأول", bg_image_path=None, draw_logos=True,
+                 coach_name=None, coach_photo_path=None):
     """دخلة كاملة الإطار (صورة مخصّصة أو Champions / Cinematic / Classic).
 
     draw_logos=False: تُترك أماكن الشعارات فارغة (تُركّب بأنيميشن في ffmpeg).
@@ -398,6 +399,28 @@ def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0
     _text_centered(d, int(W / 2 + gap + logo_size / 2), cy + logo_size + 12, ar(team_b), font(28), color_b)
     # الشوط
     _text_centered(d, W / 2, int(H * 0.82), ar(half), font(24), accent)
+    _text_centered(d, W / 2, H - 44, "BARAAEM", font(18, bold=False), (255, 255, 255, 90), shadow=False)
+
+    # المدير الفني (الركن السفلي) — صورة دائرية + الاسم
+    if coach_name or coach_photo_path:
+        cph = _circle_photo(coach_photo_path, 76, border=accent, bw=3, fallback_color=(40, 50, 70))
+        img.paste(cph, (36, H - 130), cph)
+        d = ImageDraw.Draw(img)
+        d.text((126, H - 122), ar("المدير الفني"), font=font(18, bold=False), fill=(255, 255, 255, 170))
+        d.text((126, H - 94), ar(coach_name or ""), font=font(26), fill=(255, 255, 255))
+    return img
+
+
+def render_half_card(half_label):
+    """كارت فاصل بين الأشواط — مثل 'الشوط الثاني'."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 235))
+    d = ImageDraw.Draw(img)
+    for i in range(H):
+        t = i / H
+        d.line((0, i, W, i), fill=(int(6 + 10 * (1 - t)), int(14 + 20 * (1 - t)), int(32 + 38 * (1 - t))))
+    accent = (255, 215, 0)
+    d.rounded_rectangle((W / 2 - 230, H * 0.42, W / 2 + 230, H * 0.42 + 90), radius=10, fill=accent)
+    _text_centered(d, W / 2, H * 0.42 + 18, ar(half_label), font(48), (10, 20, 40), shadow=False)
     _text_centered(d, W / 2, H - 44, "BARAAEM", font(18, bold=False), (255, 255, 255, 90), shadow=False)
     return img
 
@@ -517,22 +540,34 @@ def render_lineup_bg(team_name, color, logo_path, side_label="التشكيلة")
 
 
 def clip_lineup(bg_png, cards, out, dur=None):
-    """مشهد التشكيلة: الكروت تظهر واحداً تلو الآخر بظهور تدريجي.
+    """مشهد التشكيلة: كل كارت يلفّ لفة كاملة وهو نازل على مكانه (حركة توزيع الكروت).
 
     cards: قائمة (مسار PNG، x، y، ثانية الظهور) بإحداثيات مقاس الفيديو.
     """
     step_hold = 2.2  # ثبات بعد ظهور آخر كارت
+    spin = 0.55      # مدة لفّة الكارت
     if dur is None:
-        dur = (cards[-1][3] if cards else 0) + step_hold + 0.8
+        dur = (cards[-1][3] if cards else 0) + spin + step_hold
     cmd = [FFMPEG, "-y", "-loop", "1", "-t", f"{dur}", "-i", bg_png]
     for png, _, _, _ in cards:
         cmd += ["-loop", "1", "-t", f"{dur}", "-i", png]
 
     parts = [f"[0:v]scale={VW}:{VH},fps={FPS},format=yuv420p[bg]"]
     cur = "bg"
-    for i, (_, x, y, ts) in enumerate(cards):
-        parts.append(f"[{i + 1}:v]format=rgba,fade=t=in:st={ts:.2f}:d=0.35:alpha=1,fps={FPS}[c{i}]")
-        parts.append(f"[{cur}][c{i}]overlay=x={x}:y={y}:eof_action=repeat[v{i}]")
+    for i, (_, cx, cy, ts) in enumerate(cards):
+        # تقدّم الحركة 0→1 خلال مدة اللفّة
+        p = f"min(max(t-{ts:.2f},0)/{spin},1)"
+        # لفّة كاملة + ظهور تدريجي (قماش الدوران مربّع ثابت لتفادي الاهتزاز)
+        parts.append(
+            f"[{i + 1}:v]format=rgba,"
+            f"rotate=a='(1-{p})*2*PI':c=none:ow='hypot(iw,ih)':oh='ow',"
+            f"fade=t=in:st={ts:.2f}:d=0.30:alpha=1,fps={FPS}[c{i}]")
+        # (cx,cy) = مركز الكارت — w,h هنا أبعاد قماش الدوران فمركزه هو مركز الكارت
+        parts.append(
+            f"[{cur}][c{i}]overlay="
+            f"x='{cx}-w/2'"
+            f":y='{cy}-h/2-pow(1-{p},2)*140'"
+            f":eof_action=repeat[v{i}]")
         cur = f"v{i}"
     parts.append(f"[{cur}]fade=t=in:st=0:d=0.4,fade=t=out:st={dur - 0.5:.2f}:d=0.5,format=yuv420p[v]")
     run(cmd + ["-filter_complex", ";".join(parts), "-map", "[v]", *_enc(), out])
@@ -871,12 +906,15 @@ def render_job(job: dict, progress=lambda s: None) -> str:
         progress("تجهيز الدخلة...")
         intro_cfg = job.get("intro", {})
         intro_bg = download(intro_cfg.get("image_url"), os.path.join(work, "intro_bg.png"))
+        coach_photo = download(intro_cfg.get("coach_photo_url"), os.path.join(work, "coach.png"))
         intro_png = save_png(render_intro(
             ta_name, ca, logo_a, tb_name, cb, logo_b,
             intro_cfg.get("text", "براعم"),
             intro_cfg.get("style", 0),
             bg_image_path=intro_bg,
-            draw_logos=False))
+            draw_logos=False,
+            coach_name=intro_cfg.get("coach_name"),
+            coach_photo_path=coach_photo))
         la_png = os.path.join(work, "intro_la.png")
         lb_png = os.path.join(work, "intro_lb.png")
         _circle_photo(logo_a, 130, border=ca, bw=4, fallback_color=ca).save(la_png)
@@ -891,7 +929,9 @@ def render_job(job: dict, progress=lambda s: None) -> str:
                 ta_name, ca, logo_a, tb_name, cb, logo_b,
                 intro_cfg.get("text", "براعم"),
                 intro_cfg.get("style", 0),
-                bg_image_path=intro_bg))
+                bg_image_path=intro_bg,
+                coach_name=intro_cfg.get("coach_name"),
+                coach_photo_path=coach_photo))
             clip_intro(intro_png, intro_clip)
         clips.append(intro_clip)
 
@@ -948,11 +988,12 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             appear = {idx: 0.6 + k * 0.32 for k, idx in enumerate(order)}
             cards = []
             for i, (cp, x, y) in enumerate(pts):
-                px = int((0.16 + x * 0.68) * VW) - cw // 2
-                py = int(map_y(y) * VH) - ch // 2
-                px = max(0, min(VW - cw, px))
-                py = max(0, min(VH - ch, py))
-                cards.append((cp, px, py, appear[i]))
+                # مركز الكارت (clip_lineup يتعامل بالمراكز بسبب قماش الدوران)
+                pcx = int((0.16 + x * 0.68) * VW)
+                pcy = int(map_y(y) * VH)
+                pcx = max(cw // 2, min(VW - cw // 2, pcx))
+                pcy = max(ch // 2, min(VH - ch // 2, pcy))
+                cards.append((cp, pcx, pcy, appear[i]))
             lc = os.path.join(work, f"c_lineup{li}.mp4")
             clip_lineup(bg, cards, lc)
             clips.append(lc)
@@ -997,6 +1038,28 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             seg = os.path.join(work, f"c_seg{cnum}.mp4"); cnum += 1
             clip_match(src, cursor, dur, sb_png, seg, events=seg_events(cursor, dur))
             clips.append(seg)
+
+        # 2-ب) الأشواط الإضافية (تُدمج بالترتيب مع كارت فاصل لكل شوط)
+        half_names = ["الثاني", "الثالث", "الرابع", "الخامس"]
+        for hi, hurl in enumerate(job.get("extra_video_urls") or []):
+            progress(f"تنزيل ودمج الشوط {half_names[min(hi, len(half_names) - 1)]}...")
+            hsrc = download(hurl, os.path.join(work, f"half{hi + 2}.mp4"))
+            if not hsrc:
+                print("extra half download failed:", hurl)
+                continue
+            hdur = probe_duration(hsrc)
+            if hdur <= 0.5:
+                continue
+            # كارت فاصل "الشوط الثاني/الثالث"
+            hc_png = save_png(render_half_card(f"الشوط {half_names[min(hi, len(half_names) - 1)]}"))
+            hc_clip = os.path.join(work, f"c_half{hi + 2}.mp4")
+            clip_title(hc_png, hc_clip, dur=2.5)
+            clips.append(hc_clip)
+            # الشوط كامل بالنتيجة الحالية والساعة (تكمل العدّ من حيث انتهى الماتش)
+            sb_png = save_png(render_scoreboard(ta_name, ca, tb_name, cb, sa, sb))
+            hseg = os.path.join(work, f"c_halfseg{hi + 2}.mp4")
+            clip_match(hsrc, 0, hdur, sb_png, hseg)
+            clips.append(hseg)
 
         # 3) ملخص الأهداف في النهاية
         if goals:
