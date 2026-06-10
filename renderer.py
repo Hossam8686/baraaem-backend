@@ -36,12 +36,20 @@ FFPROBE = os.environ.get("FFPROBE_BIN", "ffprobe")
 
 
 def set_quality(q: str):
-    """يضبط مقاس الفيديو النهائي حسب الجودة المطلوبة."""
+    """يضبط مقاس الفيديو النهائي حسب الجودة المطلوبة.
+
+    ملاحظة: 1440p تحتاج ذاكرة أكبر من الباقة المجانية على Render —
+    فبتتحول تلقائياً لـ 1080p إلا لو السيرفر مرقّى (ALLOW_2K=1).
+    """
     global VW, VH, _CRF
+    allow_2k = os.environ.get("ALLOW_2K") == "1"
     if q in ("high", "1080", "1080p", "fhd"):
         VW, VH, _CRF = 1920, 1080, 20
     elif q in ("max", "1440", "2k"):
-        VW, VH, _CRF = 2560, 1440, 20
+        if allow_2k:
+            VW, VH, _CRF = 2560, 1440, 20
+        else:
+            VW, VH, _CRF = 1920, 1080, 19  # أعلى جودة ترميز بدل الدقة الأكبر
     else:  # normal / 720p
         VW, VH, _CRF = 1280, 720, 21
 
@@ -648,9 +656,13 @@ def _scale_ov(label_in, label_out):
 
 
 def _enc():
-    """إعدادات الترميز (libx264 متوافق مع الموبايل + CRF حسب الجودة)."""
+    """إعدادات الترميز (libx264 متوافق مع الموبايل + CRF حسب الجودة).
+
+    -threads 2: تقليل استهلاك الذاكرة على السيرفر محدود الموارد.
+    """
     return ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-profile:v", "high", "-level", "4.2", "-crf", str(_CRF), "-an"]
+            "-profile:v", "high", "-level", "4.2", "-crf", str(_CRF),
+            "-threads", "2", "-an"]
 
 
 def clip_intro(png, out, dur=4.5):
@@ -671,8 +683,8 @@ def clip_intro_animated(bg_png, logo_a_png, logo_b_png, out, dur=4.5):
     ease = f"(1-pow(1-t/{slide},2))"
 
     graph = (
-        # زوم بطيء (Ken Burns) على الخلفية كاملة
-        f"[0:v]scale={VW * 2}:{VH * 2},"
+        # زوم بطيء (Ken Burns) — تكبير 1.4x يكفي للجودة ويوفر ذاكرة كبيرة
+        f"[0:v]scale={int(VW * 1.4)}:{int(VH * 1.4)},"
         f"zoompan=z='1+0.08*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
         f"d={frames}:s={VW}x{VH}:fps={FPS}[bg];"
         f"[1:v]scale={ls}:{ls},format=rgba[la];"

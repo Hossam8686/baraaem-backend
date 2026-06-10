@@ -44,6 +44,9 @@ app.add_middleware(
 JOBS = {}
 _lock = threading.Lock()
 
+# قفل المعالجة: فيديو واحد فقط في نفس الوقت — الذاكرة محدودة على الباقة المجانية
+_render_slot = threading.Semaphore(1)
+
 
 # ── نماذج الطلب ───────────────────────────────────────────────────────────────
 class TeamModel(BaseModel):
@@ -147,35 +150,39 @@ def _cleanup_raw_videos(payload: dict):
 
 
 def _process(job_id: str, payload: dict):
-    _set(job_id, status="processing", progress="بدء المعالجة...", url=None, error=None)
-    try:
-        def prog(msg):
-            _set(job_id, progress=msg)
-
-        final_path = renderer.render_job(payload, progress=prog)
-
-        prog("رفع الفيديو النهائي...")
-        res = cloudinary.uploader.upload_large(
-            final_path,
-            resource_type="video",
-            folder="baraaem_final",
-            public_id=f"match_{job_id}",
-            overwrite=True,
-        )
+    _set(job_id, status="processing", progress="في الانتظار — فيه فيديو قبلك في الطابور...",
+         url=None, error=None)
+    # فيديو واحد في نفس الوقت (حماية الذاكرة المحدودة)
+    with _render_slot:
+        _set(job_id, progress="بدء المعالجة...")
         try:
-            os.remove(final_path)
-        except Exception:
-            pass
+            def prog(msg):
+                _set(job_id, progress=msg)
 
-        # تنظيف الفيديوهات الخام (الفيديو النهائي محفوظ خلاص)
-        prog("تنظيف الملفات المؤقتة...")
-        _cleanup_raw_videos(payload)
+            final_path = renderer.render_job(payload, progress=prog)
 
-        _set(job_id, status="done", progress="اكتمل ✅",
-             url=res.get("secure_url"), duration=res.get("duration"))
-    except Exception as e:
-        traceback.print_exc()
-        _set(job_id, status="error", error=str(e))
+            prog("رفع الفيديو النهائي...")
+            res = cloudinary.uploader.upload_large(
+                final_path,
+                resource_type="video",
+                folder="baraaem_final",
+                public_id=f"match_{job_id}",
+                overwrite=True,
+            )
+            try:
+                os.remove(final_path)
+            except Exception:
+                pass
+
+            # تنظيف الفيديوهات الخام (الفيديو النهائي محفوظ خلاص)
+            prog("تنظيف الملفات المؤقتة...")
+            _cleanup_raw_videos(payload)
+
+            _set(job_id, status="done", progress="اكتمل ✅",
+                 url=res.get("secure_url"), duration=res.get("duration"))
+        except Exception as e:
+            traceback.print_exc()
+            _set(job_id, status="error", error=str(e))
 
 
 # ── المسارات ─────────────────────────────────────────────────────────────────
