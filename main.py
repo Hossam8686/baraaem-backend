@@ -60,6 +60,7 @@ class MatchModel(BaseModel):
 class IntroModel(BaseModel):
     style: int = 0
     text: str = "براعم للتحليل الرياضي"
+    image_url: Optional[str] = None     # صورة خلفية للدخلة (اختياري)
 
 
 class GoalModel(BaseModel):
@@ -77,6 +78,8 @@ class RenderRequest(BaseModel):
     music_url: Optional[str] = None
     replays_enabled: bool = True
     goals: List[GoalModel] = []
+    quality: str = "normal"             # normal(720p) / high(1080p) / max(1440p)
+    effects: List[str] = []             # cinematic / vivid / warm / cold / vignette / sharpen / grain
 
 
 # ── معالجة الوظيفة ────────────────────────────────────────────────────────────

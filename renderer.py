@@ -27,9 +27,23 @@ except Exception:
     _HAS_AR = False
 
 # ── إعدادات الإخراج ───────────────────────────────────────────────────────────
+# W,H = مقاس لوحة الـ overlays (مرجع ثابت). VW,VH = مقاس الفيديو النهائي (حسب الجودة).
 W, H, FPS = 1280, 720, 30
+VW, VH = 1280, 720   # تتغيّر حسب الجودة (set_quality)
+_CRF = 21            # جودة الترميز (أقل = أعلى جودة)
 FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
 FFPROBE = os.environ.get("FFPROBE_BIN", "ffprobe")
+
+
+def set_quality(q: str):
+    """يضبط مقاس الفيديو النهائي حسب الجودة المطلوبة."""
+    global VW, VH, _CRF
+    if q in ("high", "1080", "1080p", "fhd"):
+        VW, VH, _CRF = 1920, 1080, 20
+    elif q in ("max", "1440", "2k"):
+        VW, VH, _CRF = 2560, 1440, 20
+    else:  # normal / 720p
+        VW, VH, _CRF = 1280, 720, 21
 
 _FONT_DIR = os.path.join(os.path.dirname(__file__), "fonts")
 
@@ -227,33 +241,59 @@ def render_replay_badge():
     return img
 
 
-def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0, half="الشوط الأول"):
-    """دخلة كاملة الإطار (Champions / Cinematic / Classic)."""
+def _intro_bg_image(img, bg_image_path):
+    """يضع صورة المستخدم كخلفية (ملء الإطار) مع تعتيم للقراءة. يرجّع الصورة الجديدة."""
+    bg = Image.open(bg_image_path).convert("RGBA")
+    scale = max(W / bg.width, H / bg.height)
+    bg = bg.resize((max(1, int(bg.width * scale)), max(1, int(bg.height * scale))))
+    ox = (bg.width - W) // 2
+    oy = (bg.height - H) // 2
+    bg = bg.crop((ox, oy, ox + W, oy + H))
+    img.paste(bg, (0, 0))
+    # تعتيم متدرّج (أغمق فوق وتحت للنصوص)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    od.rectangle((0, 0, W, int(H * 0.30)), fill=(5, 8, 15, 170))
+    od.rectangle((0, int(H * 0.30), W, int(H * 0.70)), fill=(5, 8, 15, 90))
+    od.rectangle((0, int(H * 0.70), W, H), fill=(5, 8, 15, 175))
+    return Image.alpha_composite(img, overlay)
+
+
+def render_intro(team_a, color_a, logo_a, team_b, color_b, logo_b, text, style=0,
+                 half="الشوط الأول", bg_image_path=None):
+    """دخلة كاملة الإطار (صورة مخصّصة أو Champions / Cinematic / Classic)."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     d = ImageDraw.Draw(img)
+    accent = (255, 215, 0)
+    used_image = False
 
-    if style == 1:  # Cinematic
-        img.paste((5, 5, 5), (0, 0, W, H))
-        # حواف سينما
-        d.rectangle((0, 0, W, 50), fill=(0, 0, 0))
-        d.rectangle((0, H - 50, W, H), fill=(0, 0, 0))
-        accent = (255, 215, 0)
-    elif style == 2:  # Classic green
-        for i in range(H):
-            g = int(20 + 60 * (1 - abs(i - H / 2) / (H / 2)))
-            d.line((0, i, W, i), fill=(13, g, 18))
-        accent = (255, 215, 0)
-        d.ellipse((40 - 6, 28 - 6, 40 + 6, 28 + 6), fill=(220, 0, 0))
-        d.text((58, 18), "LIVE", font=font(22), fill=(255, 255, 255))
-    else:  # Champions (افتراضي)
-        for i in range(H):
-            t = i / H
-            r = int(8 + 14 * (1 - t)); g = int(20 + 30 * (1 - t)); b = int(50 + 50 * (1 - t))
-            d.line((0, i, W, i), fill=(r, g, b))
-        accent = (255, 215, 0)
+    if bg_image_path and os.path.exists(bg_image_path):
+        try:
+            img = _intro_bg_image(img, bg_image_path)
+            d = ImageDraw.Draw(img)
+            used_image = True
+        except Exception as e:
+            print("intro bg image failed:", e)
+
+    if not used_image:
+        if style == 1:  # Cinematic
+            d.rectangle((0, 0, W, H), fill=(5, 5, 5))
+            d.rectangle((0, 0, W, 50), fill=(0, 0, 0))
+            d.rectangle((0, H - 50, W, H), fill=(0, 0, 0))
+        elif style == 2:  # Classic green
+            for i in range(H):
+                g = int(20 + 60 * (1 - abs(i - H / 2) / (H / 2)))
+                d.line((0, i, W, i), fill=(13, g, 18))
+            d.ellipse((40 - 6, 28 - 6, 40 + 6, 28 + 6), fill=(220, 0, 0))
+            d.text((58, 18), "LIVE", font=font(22), fill=(255, 255, 255))
+        else:  # Champions (افتراضي)
+            for i in range(H):
+                t = i / H
+                r = int(8 + 14 * (1 - t)); g = int(20 + 30 * (1 - t)); b = int(50 + 50 * (1 - t))
+                d.line((0, i, W, i), fill=(r, g, b))
 
     # العنوان
-    _text_centered(d, W / 2, 90, ar(text or "براعم"), font(30, bold=False), (210, 220, 235))
+    _text_centered(d, W / 2, 90, ar(text or "براعم"), font(34, bold=True), (255, 235, 180))
 
     # الشعارات + VS
     logo_size = 130
@@ -306,24 +346,35 @@ def probe_duration(path):
         return 0.0
 
 
-_NORM = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
-         f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS},format=yuv420p")
+def _norm():
+    """تطبيع الفيديو لمقاس الجودة الحالي (VW×VH)."""
+    return (f"scale={VW}:{VH}:force_original_aspect_ratio=decrease,"
+            f"pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS},format=yuv420p")
 
-_ENC = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        "-profile:v", "high", "-level", "4.0", "-an"]
+
+def _scale_ov(label_in, label_out):
+    """تكبير الـ overlay (1280×720) لمقاس الفيديو الحالي."""
+    return f"[{label_in}]scale={VW}:{VH}[{label_out}]"
+
+
+def _enc():
+    """إعدادات الترميز (libx264 متوافق مع الموبايل + CRF حسب الجودة)."""
+    return ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-profile:v", "high", "-level", "4.2", "-crf", str(_CRF), "-an"]
 
 
 def clip_intro(png, out, dur=4.5):
     run([FFMPEG, "-y", "-loop", "1", "-i", png, "-t", f"{dur}",
-         "-vf", f"scale={W}:{H},fade=t=in:st=0:d=0.5,fade=t=out:st={dur-0.5}:d=0.5,fps={FPS},format=yuv420p",
-         *_ENC, out])
+         "-vf", f"scale={VW}:{VH},fade=t=in:st=0:d=0.5,fade=t=out:st={dur-0.5}:d=0.5,fps={FPS},format=yuv420p",
+         *_enc(), out])
 
 
 def clip_match(src, start, end, scoreboard_png, out):
     """مقطع ماتش بالنتيجة في الركن."""
     run([FFMPEG, "-y", "-ss", f"{start}", "-to", f"{end}", "-i", src, "-i", scoreboard_png,
-         "-filter_complex", f"[0:v]{_NORM}[bg];[bg][1:v]overlay=0:0[v]",
-         "-map", "[v]", *_ENC, out])
+         "-filter_complex",
+         f"[0:v]{_norm()}[bg];[1:v]scale={VW}:{VH}[o1];[bg][o1]overlay=0:0[v]",
+         "-map", "[v]", *_enc(), out])
 
 
 def clip_replay(src, t, pre, scoreboard_png, goalcard_png, badge_png, out, slow=2.0):
@@ -332,9 +383,10 @@ def clip_replay(src, t, pre, scoreboard_png, goalcard_png, badge_png, out, slow=
     run([FFMPEG, "-y", "-ss", f"{start}", "-to", f"{t}", "-i", src,
          "-i", scoreboard_png, "-i", goalcard_png, "-i", badge_png,
          "-filter_complex",
-         f"[0:v]{_NORM},setpts={slow}*PTS[sm];"
-         f"[sm][1:v]overlay=0:0[a];[a][2:v]overlay=0:0[b];[b][3:v]overlay=0:0[v]",
-         "-map", "[v]", *_ENC, out])
+         f"[0:v]{_norm()},setpts={slow}*PTS[sm];"
+         f"[1:v]scale={VW}:{VH}[o1];[2:v]scale={VW}:{VH}[o2];[3:v]scale={VW}:{VH}[o3];"
+         f"[sm][o1]overlay=0:0[a];[a][o2]overlay=0:0[b];[b][o3]overlay=0:0[v]",
+         "-map", "[v]", *_enc(), out])
 
 
 def clip_summary_goal(src, t, dur_before, dur_after, scoreboard_png, goalcard_png, out):
@@ -342,13 +394,15 @@ def clip_summary_goal(src, t, dur_before, dur_after, scoreboard_png, goalcard_pn
     end = t + dur_after
     run([FFMPEG, "-y", "-ss", f"{start}", "-to", f"{end}", "-i", src,
          "-i", scoreboard_png, "-i", goalcard_png,
-         "-filter_complex", f"[0:v]{_NORM}[bg];[bg][1:v]overlay=0:0[a];[a][2:v]overlay=0:0[v]",
-         "-map", "[v]", *_ENC, out])
+         "-filter_complex",
+         f"[0:v]{_norm()}[bg];[1:v]scale={VW}:{VH}[o1];[2:v]scale={VW}:{VH}[o2];"
+         f"[bg][o1]overlay=0:0[a];[a][o2]overlay=0:0[v]",
+         "-map", "[v]", *_enc(), out])
 
 
 def clip_title(png, out, dur=2.5):
     run([FFMPEG, "-y", "-loop", "1", "-i", png, "-t", f"{dur}",
-         "-vf", f"scale={W}:{H},fps={FPS},format=yuv420p", *_ENC, out])
+         "-vf", f"scale={VW}:{VH},fps={FPS},format=yuv420p", *_enc(), out])
 
 
 def concat_clips(clips, out):
@@ -361,17 +415,40 @@ def concat_clips(clips, out):
     os.remove(lst)
 
 
-def add_music_and_finalize(video_in, music_path, out):
-    """يضيف الموسيقى (loop) ويصدّر النسخة النهائية المتوافقة مع الموبايل."""
+def grade_filter(effects):
+    """يبني سلسلة فلاتر مؤثرات/تدرّج لوني من قائمة الأسماء."""
+    if not effects:
+        return ""
+    fx = set(effects)
+    parts = []
+    if "cinematic" in fx:
+        parts.append("eq=contrast=1.12:saturation=1.12:brightness=0.01")
+        parts.append("curves=preset=medium_contrast")
+    if "vivid" in fx:
+        parts.append("eq=saturation=1.4:contrast=1.06")
+    if "warm" in fx:
+        parts.append("colorbalance=rm=0.08:gm=0.02:bm=-0.06")
+    if "cold" in fx:
+        parts.append("colorbalance=rm=-0.06:bm=0.08")
+    if "vignette" in fx:
+        parts.append("vignette=PI/5")
+    if "sharpen" in fx:
+        parts.append("unsharp=5:5:0.8:5:5:0.0")
+    if "grain" in fx:
+        parts.append("noise=alls=8:allf=t")
+    return ",".join(parts)
+
+
+def add_music_and_finalize(video_in, music_path, out, grade=""):
+    """يضيف الموسيقى (loop) + مؤثرات لونية ويصدّر النسخة النهائية المتوافقة مع الموبايل."""
+    vf = ["-vf", grade] if grade else []
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", str(_CRF)]
     if music_path and os.path.exists(music_path):
         run([FFMPEG, "-y", "-i", video_in, "-stream_loop", "-1", "-i", music_path,
-             "-map", "0:v", "-map", "1:a", "-shortest",
-             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+             "-map", "0:v", "-map", "1:a", "-shortest", *vf, *enc,
              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out])
     else:
-        run([FFMPEG, "-y", "-i", video_in,
-             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-             "-movflags", "+faststart", out])
+        run([FFMPEG, "-y", "-i", video_in, *vf, *enc, "-movflags", "+faststart", out])
 
 
 # ── تنزيل أصول ─────────────────────────────────────────────────────────────────
@@ -405,6 +482,7 @@ def render_job(job: dict, progress=lambda s: None) -> str:
     """
     work = tempfile.mkdtemp(prefix="baraaem_")
     try:
+        set_quality(job.get("quality", "normal"))
         progress("تنزيل الفيديو الخام...")
         src = download(job["video_url"], os.path.join(work, "match.mp4"))
         if not src:
@@ -438,12 +516,15 @@ def render_job(job: dict, progress=lambda s: None) -> str:
             p = os.path.join(work, f"ov{idx}.png"); idx += 1
             im.save(p); return p
 
-        # 1) الدخلة
+        # 1) الدخلة (تدعم صورة خلفية يرفعها المستخدم)
         progress("تجهيز الدخلة...")
+        intro_cfg = job.get("intro", {})
+        intro_bg = download(intro_cfg.get("image_url"), os.path.join(work, "intro_bg.png"))
         intro_png = save_png(render_intro(
             ar(ta_name), ca, logo_a, ar(tb_name), cb, logo_b,
-            job.get("intro", {}).get("text", "براعم"),
-            job.get("intro", {}).get("style", 0)))
+            intro_cfg.get("text", "براعم"),
+            intro_cfg.get("style", 0),
+            bg_image_path=intro_bg))
         intro_clip = os.path.join(work, "c_intro.mp4")
         clip_intro(intro_png, intro_clip); clips.append(intro_clip)
 
@@ -514,11 +595,12 @@ def render_job(job: dict, progress=lambda s: None) -> str:
         joined = os.path.join(work, "joined.mp4")
         concat_clips(clips, joined)
 
-        progress("إضافة الموسيقى والإخراج النهائي...")
+        progress("إضافة الموسيقى والمؤثرات والإخراج النهائي...")
         out_dir = os.environ.get("OUTPUT_DIR", tempfile.gettempdir())
         os.makedirs(out_dir, exist_ok=True)
         final = os.path.join(out_dir, f"baraaem_final_{os.path.basename(work)}.mp4")
-        add_music_and_finalize(joined, music, final)
+        grade = grade_filter(job.get("effects", []))
+        add_music_and_finalize(joined, music, final, grade=grade)
         return final
     finally:
         # نظافة الملفات المؤقتة (نُبقي الناتج النهائي خارج work)
